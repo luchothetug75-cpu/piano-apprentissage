@@ -21,6 +21,7 @@ final class Lecteur: ObservableObject {
     }
     @Published private(set) var etatLumieres = "Lumières non connectées"
     @Published private(set) var touchesEnfonceesParMoi: Set<Int> = []
+    @Published private(set) var pedaleEnfoncee = false
     @Published var erreur: String?
     /// Affiche la fenêtre de choix d'un fichier MIDI.
     @Published var choixFichier = false
@@ -56,6 +57,9 @@ final class Lecteur: ObservableObject {
 
         entreeMIDI.quandNote = { [weak self] note, velocite in
             self?.noteJouee(note, velocite: velocite)
+        }
+        entreeMIDI.quandControleur = { [weak self] numero, valeur in
+            self?.controleurJoue(numero, valeur: valeur)
         }
         entreeMIDI.demarrer()
         connecterLumieres()
@@ -236,6 +240,13 @@ final class Lecteur: ObservableObject {
             touchesEnfonceesParMoi.remove(note)
             synthe.stopNote(UInt8(note), onChannel: canalMesNotes)
         }
+    }
+
+    private func controleurJoue(_ numero: Int, valeur: Int) {
+        // 64 = pédale de sustain, 66 = sostenuto, 67 = sourdine : transmis au son du Mac.
+        if numero == 64 { pedaleEnfoncee = valeur >= 64 }
+        guard entendreMesNotes, [64, 66, 67].contains(numero) else { return }
+        synthe.sendController(UInt8(numero), withValue: UInt8(valeur), onChannel: canalMesNotes)
     }
 
     /// Évite les notes qui restent bloquées après une pause, un saut ou un mute.

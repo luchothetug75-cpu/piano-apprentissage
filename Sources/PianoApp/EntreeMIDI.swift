@@ -6,6 +6,8 @@ import CoreMIDI
 final class EntreeMIDI {
     /// Appelé sur le fil principal : (note, vélocité). Vélocité 0 = note relâchée.
     var quandNote: ((Int, Int) -> Void)?
+    /// Appelé sur le fil principal : (numéro de contrôleur, valeur), par exemple 64 = pédale de sustain.
+    var quandControleur: ((Int, Int) -> Void)?
 
     private var client = MIDIClientRef()
     private var port = MIDIPortRef()
@@ -31,6 +33,7 @@ final class EntreeMIDI {
 
     private func lire(_ listePaquets: UnsafePointer<MIDIPacketList>) {
         var evenements: [(Int, Int)] = []
+        var controleurs: [(Int, Int)] = []
         for paquet in listePaquets.unsafeSequence() {
             let octets = withUnsafeBytes(of: paquet.pointee.data) { Array($0.prefix(Int(paquet.pointee.length))) }
             var i = 0
@@ -41,14 +44,18 @@ final class EntreeMIDI {
                     let velocite = statut == 0x90 ? Int(octets[i + 2]) : 0
                     evenements.append((note, velocite))
                     i += 3
+                } else if statut == 0xB0 && i + 2 < octets.count {
+                    controleurs.append((Int(octets[i + 1]), Int(octets[i + 2])))
+                    i += 3
                 } else {
                     i += 1
                 }
             }
         }
-        guard !evenements.isEmpty else { return }
+        guard !evenements.isEmpty || !controleurs.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
             for (note, velocite) in evenements { self?.quandNote?(note, velocite) }
+            for (numero, valeur) in controleurs { self?.quandControleur?(numero, valeur) }
         }
     }
 }

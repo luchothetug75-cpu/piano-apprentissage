@@ -112,9 +112,6 @@ struct BarreDeCommandes: View {
                 .keyboardShortcut(.space, modifiers: [])
                 Button { lecteur.avancerDe() } label: { Image(systemName: "goforward.5") }
 
-                Text(temps(lecteur.position) + " / " + temps(lecteur.morceau?.duree ?? 0))
-                    .monospacedDigit().frame(width: 100)
-
                 Divider().frame(height: 20)
                 Text("Tempo")
                 Slider(value: $lecteur.tempo, in: 0.25...1.5, step: 0.05).frame(width: 160)
@@ -132,6 +129,19 @@ struct BarreDeCommandes: View {
                         .buttonStyle(.borderless)
                 }
                 Spacer()
+                Label("Pédale", systemImage: lecteur.pedaleEnfoncee ? "circle.fill" : "circle")
+                    .foregroundStyle(lecteur.pedaleEnfoncee ? Couleurs.maTouche : .secondary)
+                    .font(.caption)
+                    .help("S'allume quand tu appuies sur la pédale de sustain")
+            }
+            .disabled(lecteur.morceau == nil)
+            HStack(spacing: 10) {
+                Text(temps(lecteur.position)).monospacedDigit().frame(width: 44, alignment: .trailing)
+                Slider(value: Binding(
+                    get: { lecteur.position },
+                    set: { lecteur.allerA($0) }
+                ), in: 0...max(lecteur.morceau?.duree ?? 1, 1))
+                Text(temps(lecteur.morceau?.duree ?? 0)).monospacedDigit().frame(width: 44, alignment: .leading)
             }
             .disabled(lecteur.morceau == nil)
         }

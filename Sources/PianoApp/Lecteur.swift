@@ -36,6 +36,19 @@ final class Lecteur: ObservableObject {
             UserDefaults.standard.set(volume, forKey: "volume")
         }
     }
+    /// Volume du morceau seul et de ce que tu joues (0,5 = niveau d'origine, 1 = +18 dB).
+    @Published var volumeMorceau: Double = UserDefaults.standard.object(forKey: "volumeMorceau") as? Double ?? 0.5 {
+        didSet {
+            gainMorceau.globalGain = Self.gainEnDecibels(volumeMorceau)
+            UserDefaults.standard.set(volumeMorceau, forKey: "volumeMorceau")
+        }
+    }
+    @Published var volumeJeu: Double = UserDefaults.standard.object(forKey: "volumeJeu") as? Double ?? 0.8 {
+        didSet {
+            gainJeu.globalGain = Self.gainEnDecibels(volumeJeu)
+            UserDefaults.standard.set(volumeJeu, forKey: "volumeJeu")
+        }
+    }
     /// Cartes son disponibles, et celle choisie (UID vide = sortie par défaut de macOS).
     @Published private(set) var sorties: [SortieAudio] = []
     @Published private(set) var sortieChoisie: String = UserDefaults.standard.string(forKey: "sortieAudio") ?? ""
@@ -48,7 +61,12 @@ final class Lecteur: ObservableObject {
     let avanceLumiere = 0.5
 
     private let moteur = AVAudioEngine()
-    private let synthe: AVAudioUnitMIDIInstrument
+    /// Deux synthés séparés : un pour le morceau, un pour ce que tu joues, chacun avec son volume.
+    private let synthe: AVAudioUnitMIDIInstrument      // le morceau
+    private let syntheJeu: AVAudioUnitMIDIInstrument   // ton clavier
+    private let gainMorceau = AVAudioUnitEQ(numberOfBands: 0)
+    private let gainJeu = AVAudioUnitEQ(numberOfBands: 0)
+    private let melange = AVAudioMixerNode()
     /// Le synthé de macOS sort un son faible : on l'amplifie, puis un limiteur évite la saturation.
     private let amplification = AVAudioUnitEQ(numberOfBands: 0)
     private let limiteur = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
@@ -71,10 +89,15 @@ final class Lecteur: ObservableObject {
             componentManufacturer: kAudioUnitManufacturer_Apple,
             componentFlags: 0, componentFlagsMask: 0)
         synthe = AVAudioUnitMIDIInstrument(audioComponentDescription: description)
-        moteur.attach(synthe)
-        moteur.attach(amplification)
-        moteur.attach(limiteur)
-        moteur.connect(synthe, to: amplification, format: nil)
+        syntheJeu = AVAudioUnitMIDIInstrument(audioComponentDescription: description)
+        for noeud in [synthe, syntheJeu, gainMorceau, gainJeu, melange, amplification, limiteur] as [AVAudioNode] {
+            moteur.attach(noeud)
+        }
+        moteur.connect(synthe, to: gainMorceau, format: nil)
+        moteur.connect(syntheJeu, to: gainJeu, format: nil)
+        moteur.connect(gainMorceau, to: melange, fromBus: 0, toBus: 0, format: nil)
+        moteur.connect(gainJeu, to: melange, fromBus: 0, toBus: 1, format: nil)
+        moteur.connect(melange, to: amplification, format: nil)
         moteur.connect(amplification, to: limiteur, format: nil)
         moteur.connect(limiteur, to: moteur.mainMixerNode, format: nil)
         appliquerVolume()
@@ -87,7 +110,7 @@ final class Lecteur: ObservableObject {
         } catch {
             self.erreur = "Le son n'a pas pu démarrer : \(error.localizedDescription)"
         }
-        synthe.sendProgramChange(0, onChannel: canalMesNotes) // piano pour ce que tu joues
+        syntheJeu.sendProgramChange(0, onChannel: canalMesNotes) // piano pour ce que tu joues
 
         entreeMIDI.quandNote = { [weak self] note, velocite in
             self?.noteJouee(note, velocite: velocite)
@@ -141,7 +164,16 @@ final class Lecteur: ObservableObject {
     }
 
     /// Curseur 0 → silence, 50 % → son d'origine du synthé, 100 % → +18 dB (limité pour ne pas saturer).
+    /// Curseur → gain en dB : 0 = silence, 0,5 = 0 dB, 1 = +18 dB.
+    static func gainEnDecibels(_ curseur: Double) -> Float {
+        if curseur <= 0.001 { return -96 }
+        if curseur <= 0.5 { return max(-96, Float(20 * log10(curseur / 0.5))) }
+        return Float((curseur - 0.5) / 0.5) * 18
+    }
+
     private func appliquerVolume() {
+        gainMorceau.globalGain = Self.gainEnDecibels(volumeMorceau)
+        gainJeu.globalGain = Self.gainEnDecibels(volumeJeu)
         if volume <= 0.5 {
             moteur.mainMixerNode.outputVolume = Float(volume / 0.5)
             amplification.globalGain = 0
@@ -171,7 +203,7 @@ final class Lecteur: ObservableObject {
         UserDefaults.standard.set(uid, forKey: "sortieAudio")
         do {
             try moteur.start()
-            synthe.sendProgramChange(0, onChannel: canalMesNotes)
+            syntheJeu.sendProgramChange(0, onChannel: canalMesNotes)
             sequenceur?.prepareToPlay()
             if reprendre { lecture() }
         } catch {
@@ -374,11 +406,11 @@ final class Lecteur: ObservableObject {
             guard entendreMesNotes else { return }
             let sonnante = max(0, min(127, note + 12 * decalageOctave))
             notesQueJeFaisSonner[note] = sonnante
-            synthe.startNote(UInt8(sonnante), withVelocity: UInt8(velocite), onChannel: canalMesNotes)
+            syntheJeu.startNote(UInt8(sonnante), withVelocity: UInt8(velocite), onChannel: canalMesNotes)
         } else {
             touchesEnfonceesParMoi.remove(note)
             if let sonnante = notesQueJeFaisSonner.removeValue(forKey: note) {
-                synthe.stopNote(UInt8(sonnante), onChannel: canalMesNotes)
+                syntheJeu.stopNote(UInt8(sonnante), onChannel: canalMesNotes)
             }
         }
     }
@@ -387,12 +419,12 @@ final class Lecteur: ObservableObject {
         // 64 = pédale de sustain, 66 = sostenuto, 67 = sourdine : transmis au son du Mac.
         if numero == 64 { pedaleEnfoncee = valeur >= 64 }
         guard entendreMesNotes, [64, 66, 67].contains(numero) else { return }
-        synthe.sendController(UInt8(numero), withValue: UInt8(valeur), onChannel: canalMesNotes)
+        syntheJeu.sendController(UInt8(numero), withValue: UInt8(valeur), onChannel: canalMesNotes)
     }
 
     /// Évite les notes qui restent bloquées après une pause, un saut ou un mute.
     private func couperNotesDuMorceau() {
-        for canal: UInt8 in 0..<15 {
+        for canal: UInt8 in 0..<16 {
             synthe.sendController(123, withValue: 0, onChannel: canal) // "All notes off"
         }
     }

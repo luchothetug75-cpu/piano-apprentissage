@@ -100,7 +100,7 @@ struct BarreDeCommandes: View {
                 Spacer()
                 Image(systemName: "speaker.wave.2").foregroundStyle(.secondary)
                 Slider(value: $lecteur.volume, in: 0...1).frame(width: 110)
-                    .help("Volume")
+                    .help("Volume général")
                 Picker("Sortie", selection: Binding(
                     get: { lecteur.sortieChoisie },
                     set: { lecteur.choisirSortie($0) }
@@ -332,9 +332,23 @@ struct ListeDesPistes: View {
                 Spacer()
             }
             Divider()
-            Toggle("Entendre ce que je joue (son du Mac)", isOn: $lecteur.entendreMesNotes)
-                .font(.caption)
-                .padding(10)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Volumes").font(.headline)
+                HStack {
+                    Text("Morceau").frame(width: 70, alignment: .leading)
+                    Slider(value: $lecteur.volumeMorceau, in: 0...1)
+                }
+                HStack {
+                    Text("Mon jeu").frame(width: 70, alignment: .leading)
+                    Slider(value: $lecteur.volumeJeu, in: 0...1)
+                        .disabled(!lecteur.entendreMesNotes)
+                }
+                Text("Au milieu : niveau normal. Tout à droite : amplifié.")
+                    .font(.caption2).foregroundStyle(.secondary)
+                Toggle("Entendre ce que je joue (son du Mac)", isOn: $lecteur.entendreMesNotes)
+                    .font(.caption)
+            }
+            .padding(10)
         }
     }
 }

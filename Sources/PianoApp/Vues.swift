@@ -74,10 +74,14 @@ struct Accueil: View {
         VStack(spacing: 12) {
             Image(systemName: "pianokeys").font(.system(size: 48)).foregroundStyle(.secondary)
             Text("Ouvre un fichier MIDI pour commencer").font(.title3)
-            Text("Un exemple est fourni dans le dossier Exemples du projet.")
-                .foregroundStyle(.secondary)
-            Button("Ouvrir un fichier MIDI…") { lecteur.choixFichier = true }
-                .keyboardShortcut("o")
+            HStack {
+                Button("Ouvrir un fichier MIDI…") { lecteur.choixFichier = true }
+                    .keyboardShortcut("o")
+                if let exemple = Bundle.main.url(forResource: "au-clair-de-la-lune", withExtension: "mid",
+                                                 subdirectory: "Exemples") {
+                    Button("Essayer l'exemple (Au clair de la lune)") { lecteur.ouvrir(exemple) }
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.9))

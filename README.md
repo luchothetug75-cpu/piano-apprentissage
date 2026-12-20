@@ -2,7 +2,17 @@
 
 Appli Mac pour apprendre le piano avec le Komplete Kontrol S49 MK2 : les touches à jouer s'allument sur le clavier.
 
-## Lancer l'appli
+## Installer l'appli (sans Terminal ensuite)
+
+Une seule fois, puis après chaque mise à jour, dans Terminal depuis le dossier du projet :
+
+```
+./scripts/creer-appli.sh
+```
+
+L'appli « Piano Apprentissage » est alors dans ton dossier Applications (le tien, `~/Applications`) : ouvre-la depuis le Launchpad, Spotlight ou le Finder, et garde-la dans le Dock.
+
+## Lancer l'appli depuis Terminal (pour le développement)
 
 Branche le clavier sur le hub USB alimenté, puis dans Terminal, depuis le dossier du projet :
 

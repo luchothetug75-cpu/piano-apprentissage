@@ -26,7 +26,7 @@ final class Lecteur: ObservableObject {
     /// Volume général (0 à 1), mémorisé entre deux lancements.
     @Published var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
         didSet {
-            moteur.mainMixerNode.outputVolume = Float(volume)
+            appliquerVolume()
             UserDefaults.standard.set(volume, forKey: "volume")
         }
     }
@@ -43,6 +43,15 @@ final class Lecteur: ObservableObject {
 
     private let moteur = AVAudioEngine()
     private let synthe: AVAudioUnitMIDIInstrument
+    /// Le synthé de macOS sort un son faible : on l'amplifie, puis un limiteur évite la saturation.
+    private let amplification = AVAudioUnitEQ(numberOfBands: 0)
+    private let limiteur = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+        componentType: kAudioUnitType_Effect,
+        componentSubType: kAudioUnitSubType_PeakLimiter,
+        componentManufacturer: kAudioUnitManufacturer_Apple,
+        componentFlags: 0, componentFlagsMask: 0))
+    /// Gain maximal (en dB) quand le curseur de volume est tout à droite.
+    private let gainMaximal: Float = 18
     private var sequenceur: AVAudioSequencer?
     private let entreeMIDI = EntreeMIDI()
     private var minuterie: Timer?
@@ -57,8 +66,12 @@ final class Lecteur: ObservableObject {
             componentFlags: 0, componentFlagsMask: 0)
         synthe = AVAudioUnitMIDIInstrument(audioComponentDescription: description)
         moteur.attach(synthe)
-        moteur.connect(synthe, to: moteur.mainMixerNode, format: nil)
-        moteur.mainMixerNode.outputVolume = Float(volume)
+        moteur.attach(amplification)
+        moteur.attach(limiteur)
+        moteur.connect(synthe, to: amplification, format: nil)
+        moteur.connect(amplification, to: limiteur, format: nil)
+        moteur.connect(limiteur, to: moteur.mainMixerNode, format: nil)
+        appliquerVolume()
         actualiserSorties()
         if !sortieChoisie.isEmpty, let sortie = SortiesAudio.parUID(sortieChoisie) {
             appliquerSortie(sortie.id)
@@ -117,6 +130,17 @@ final class Lecteur: ObservableObject {
         } catch {
             let code = (error as NSError).code
             self.erreur = "Impossible d'ouvrir « \(url.lastPathComponent) » : \(error.localizedDescription) (code \(code))"
+        }
+    }
+
+    /// Curseur 0 → silence, 50 % → son d'origine du synthé, 100 % → +18 dB (limité pour ne pas saturer).
+    private func appliquerVolume() {
+        if volume <= 0.5 {
+            moteur.mainMixerNode.outputVolume = Float(volume / 0.5)
+            amplification.globalGain = 0
+        } else {
+            moteur.mainMixerNode.outputVolume = 1
+            amplification.globalGain = Float((volume - 0.5) / 0.5) * gainMaximal
         }
     }
 

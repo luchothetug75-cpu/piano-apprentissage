@@ -1,0 +1,250 @@
+// Le cœur de l'appli : lecture audio du morceau, tempo, boucle, pistes muettes,
+// calcul des touches à allumer (écran + clavier).
+
+import Foundation
+import AVFoundation
+import AudioToolbox
+
+@MainActor
+final class Lecteur: ObservableObject {
+    @Published private(set) var morceau: Morceau?
+    @Published private(set) var position: Double = 0 // secondes dans le morceau
+    @Published private(set) var enLecture = false
+    @Published var tempo: Double = 1.0 {
+        didSet { sequenceur?.rate = Float(tempo) }
+    }
+    @Published var boucleDebut: Double?
+    @Published var boucleFin: Double?
+    @Published var boucleActive = false
+    @Published var lumieresActives = true {
+        didSet { if !lumieresActives { LightGuide.partage.eteindre() } }
+    }
+    @Published private(set) var etatLumieres = "Lumières non connectées"
+    @Published private(set) var touchesEnfonceesParMoi: Set<Int> = []
+    @Published var erreur: String?
+    /// Le Mac joue aussi un son de piano quand tu appuies sur une touche.
+    @Published var entendreMesNotes = true
+
+    /// Temps d'avance (secondes) pendant lequel une note à venir s'allume faiblement.
+    let avanceLumiere = 0.5
+
+    private let moteur = AVAudioEngine()
+    private let synthe: AVAudioUnitMIDIInstrument
+    private var sequenceur: AVAudioSequencer?
+    private let entreeMIDI = EntreeMIDI()
+    private var minuterie: Timer?
+    private let canalMesNotes: UInt8 = 15
+
+    init() {
+        // Synthé General MIDI intégré à macOS : joue tous les instruments du fichier (batterie comprise).
+        let description = AudioComponentDescription(
+            componentType: kAudioUnitType_MusicDevice,
+            componentSubType: kAudioUnitSubType_DLSSynth,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0, componentFlagsMask: 0)
+        synthe = AVAudioUnitMIDIInstrument(audioComponentDescription: description)
+        moteur.attach(synthe)
+        moteur.connect(synthe, to: moteur.mainMixerNode, format: nil)
+        do {
+            try moteur.start()
+        } catch {
+            self.erreur = "Le son n'a pas pu démarrer : \(error.localizedDescription)"
+        }
+        synthe.sendProgramChange(0, onChannel: canalMesNotes) // piano pour ce que tu joues
+
+        entreeMIDI.quandNote = { [weak self] note, velocite in
+            self?.noteJouee(note, velocite: velocite)
+        }
+        entreeMIDI.demarrer()
+        connecterLumieres()
+
+        minuterie = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.avancer() }
+        }
+    }
+
+    // MARK: - Fichier
+
+    func ouvrir(_ url: URL) {
+        arreter()
+        do {
+            let nouveau = try Morceau.charger(depuis: url)
+            let sequenceur = AVAudioSequencer(audioEngine: moteur)
+            try sequenceur.load(from: url, options: .smf_ChannelsToTracks)
+            for piste in sequenceur.tracks {
+                piste.destinationAudioUnit = synthe
+            }
+            sequenceur.rate = Float(tempo)
+            sequenceur.prepareToPlay()
+            self.sequenceur = sequenceur
+            self.morceau = nouveau
+            position = 0
+            boucleDebut = nil
+            boucleFin = nil
+            boucleActive = false
+            erreur = nil
+        } catch {
+            self.erreur = "Impossible d'ouvrir « \(url.lastPathComponent) » : \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Transport
+
+    func lectureOuPause() {
+        enLecture ? pause() : lecture()
+    }
+
+    func lecture() {
+        guard let sequenceur, morceau != nil else { return }
+        if !moteur.isRunning { try? moteur.start() }
+        if let morceau, position >= morceau.duree { allerA(0) }
+        do {
+            try sequenceur.start()
+            enLecture = true
+        } catch {
+            erreur = "Lecture impossible : \(error.localizedDescription)"
+        }
+    }
+
+    func pause() {
+        sequenceur?.stop()
+        enLecture = false
+        couperNotesDuMorceau()
+    }
+
+    func arreter() {
+        pause()
+        allerA(boucleActive ? (boucleDebut ?? 0) : 0)
+    }
+
+    func allerA(_ secondes: Double) {
+        let cible = max(0, min(secondes, morceau?.duree ?? 0))
+        sequenceur?.currentPositionInSeconds = cible
+        position = cible
+        couperNotesDuMorceau()
+        mettreAJourLumieres()
+    }
+
+    func reculer(_ secondes: Double = 5) { allerA(position - secondes) }
+    func avancerDe(_ secondes: Double = 5) { allerA(position + secondes) }
+
+    // MARK: - Boucle
+
+    func marquerDebutBoucle() {
+        boucleDebut = position
+        if let fin = boucleFin, fin <= position { boucleFin = nil }
+        boucleActive = boucleFin != nil
+    }
+
+    func marquerFinBoucle() {
+        boucleFin = position
+        if let debut = boucleDebut, debut >= position { boucleDebut = nil }
+        if boucleDebut == nil { boucleDebut = 0 }
+        boucleActive = true
+    }
+
+    func effacerBoucle() {
+        boucleDebut = nil
+        boucleFin = nil
+        boucleActive = false
+    }
+
+    // MARK: - Pistes
+
+    func changerMuette(_ index: Int, _ muette: Bool) {
+        morceau?.pistes[index].muette = muette
+        if let pistes = sequenceur?.tracks, index < pistes.count {
+            pistes[index].isMuted = muette
+        }
+        couperNotesDuMorceau()
+    }
+
+    func changerRole(_ index: Int, _ role: RolePiste) {
+        morceau?.pistes[index].role = role
+        mettreAJourLumieres()
+    }
+
+    // MARK: - Lumières
+
+    func connecterLumieres() {
+        etatLumieres = LightGuide.partage.connecter()
+    }
+
+    /// Notes du morceau à afficher : en cours (allumées fort) ou à venir (allumées faiblement).
+    func touchesDuMorceau() -> [Int: (Main, Bool)] {
+        guard let morceau else { return [:] }
+        var resultat: [Int: (Main, Bool)] = [:]
+        let limite = position + avanceLumiere
+        for note in morceau.notes {
+            if note.debut > limite { break }
+            guard note.fin > position, let main = morceau.main(pour: note) else { continue }
+            let enCours = note.debut <= position
+            if enCours || resultat[note.note] == nil {
+                resultat[note.note] = (main, enCours)
+            }
+        }
+        return resultat
+    }
+
+    private func mettreAJourLumieres() {
+        guard lumieresActives else { return }
+        var touches = [UInt8](repeating: CouleurLumiere.eteint, count: LightGuide.nombreDeTouches)
+        for (note, info) in touchesDuMorceau() {
+            let (main, enCours) = info
+            let index = note - LightGuide.noteLaPlusGrave
+            guard touches.indices.contains(index) else { continue }
+            switch (main, enCours) {
+            case (.droite, true): touches[index] = CouleurLumiere.mainDroite
+            case (.droite, false): touches[index] = CouleurLumiere.mainDroiteAVenir
+            case (.gauche, true): touches[index] = CouleurLumiere.mainGauche
+            case (.gauche, false): touches[index] = CouleurLumiere.mainGaucheAVenir
+            }
+        }
+        let etaitConnecte = LightGuide.partage.estConnecte
+        LightGuide.partage.afficher(touches)
+        if etaitConnecte && !LightGuide.partage.estConnecte {
+            etatLumieres = "Clavier déconnecté"
+        }
+    }
+
+    // MARK: - Boucle de rafraîchissement (60 fois par seconde)
+
+    private func avancer() {
+        guard let sequenceur, let morceau else { return }
+        if enLecture {
+            position = sequenceur.currentPositionInSeconds
+            if boucleActive, let debut = boucleDebut, let fin = boucleFin, position >= fin {
+                allerA(debut)
+            } else if position >= morceau.duree + 0.5 {
+                pause()
+                allerA(boucleActive ? (boucleDebut ?? 0) : 0)
+            }
+        }
+        mettreAJourLumieres()
+    }
+
+    // MARK: - Ce que tu joues
+
+    private func noteJouee(_ note: Int, velocite: Int) {
+        if velocite > 0 {
+            touchesEnfonceesParMoi.insert(note)
+            guard entendreMesNotes else { return }
+            synthe.startNote(UInt8(note), withVelocity: UInt8(velocite), onChannel: canalMesNotes)
+        } else {
+            touchesEnfonceesParMoi.remove(note)
+            synthe.stopNote(UInt8(note), onChannel: canalMesNotes)
+        }
+    }
+
+    /// Évite les notes qui restent bloquées après une pause, un saut ou un mute.
+    private func couperNotesDuMorceau() {
+        for canal: UInt8 in 0..<15 {
+            synthe.sendController(123, withValue: 0, onChannel: canal) // "All notes off"
+        }
+    }
+
+    func quitter() {
+        pause()
+        LightGuide.partage.deconnecter()
+    }
+}

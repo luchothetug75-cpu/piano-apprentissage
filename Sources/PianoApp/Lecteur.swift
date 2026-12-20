@@ -23,6 +23,16 @@ final class Lecteur: ObservableObject {
     @Published private(set) var touchesEnfonceesParMoi: Set<Int> = []
     @Published private(set) var pedaleEnfoncee = false
     @Published var erreur: String?
+    /// Volume général (0 à 1), mémorisé entre deux lancements.
+    @Published var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
+        didSet {
+            moteur.mainMixerNode.outputVolume = Float(volume)
+            UserDefaults.standard.set(volume, forKey: "volume")
+        }
+    }
+    /// Cartes son disponibles, et celle choisie (UID vide = sortie par défaut de macOS).
+    @Published private(set) var sorties: [SortieAudio] = []
+    @Published private(set) var sortieChoisie: String = UserDefaults.standard.string(forKey: "sortieAudio") ?? ""
     /// Affiche la fenêtre de choix d'un fichier MIDI.
     @Published var choixFichier = false
     /// Le Mac joue aussi un son de piano quand tu appuies sur une touche.
@@ -48,6 +58,11 @@ final class Lecteur: ObservableObject {
         synthe = AVAudioUnitMIDIInstrument(audioComponentDescription: description)
         moteur.attach(synthe)
         moteur.connect(synthe, to: moteur.mainMixerNode, format: nil)
+        moteur.mainMixerNode.outputVolume = Float(volume)
+        actualiserSorties()
+        if !sortieChoisie.isEmpty, let sortie = SortiesAudio.parUID(sortieChoisie) {
+            appliquerSortie(sortie.id)
+        }
         do {
             try moteur.start()
         } catch {
@@ -102,6 +117,45 @@ final class Lecteur: ObservableObject {
         } catch {
             let code = (error as NSError).code
             self.erreur = "Impossible d'ouvrir « \(url.lastPathComponent) » : \(error.localizedDescription) (code \(code))"
+        }
+    }
+
+    // MARK: - Carte son
+
+    func actualiserSorties() {
+        sorties = SortiesAudio.liste()
+    }
+
+    /// Change la carte son de sortie. UID vide = sortie par défaut de macOS.
+    func choisirSortie(_ uid: String) {
+        let reprendre = enLecture
+        pause()
+        moteur.stop()
+        if uid.isEmpty {
+            appliquerSortie(SortiesAudio.sortieParDefaut())
+        } else if let sortie = SortiesAudio.parUID(uid) {
+            appliquerSortie(sortie.id)
+        }
+        sortieChoisie = uid
+        UserDefaults.standard.set(uid, forKey: "sortieAudio")
+        do {
+            try moteur.start()
+            synthe.sendProgramChange(0, onChannel: canalMesNotes)
+            sequenceur?.prepareToPlay()
+            if reprendre { lecture() }
+        } catch {
+            erreur = "Impossible d'utiliser cette carte son : \(error.localizedDescription)"
+        }
+    }
+
+    private func appliquerSortie(_ id: AudioDeviceID) {
+        guard let unite = moteur.outputNode.audioUnit, id != 0 else { return }
+        var identifiant = id
+        let resultat = AudioUnitSetProperty(unite, kAudioOutputUnitProperty_CurrentDevice,
+                                            kAudioUnitScope_Global, 0, &identifiant,
+                                            UInt32(MemoryLayout<AudioDeviceID>.size))
+        if resultat != noErr {
+            erreur = "La carte son n'a pas pu être sélectionnée (code \(resultat))."
         }
     }
 

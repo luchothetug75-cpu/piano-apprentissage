@@ -98,6 +98,22 @@ struct BarreDeCommandes: View {
                     .keyboardShortcut("o")
                 Text(lecteur.morceau?.titre ?? "Aucun morceau").font(.headline).lineLimit(1)
                 Spacer()
+                Image(systemName: "speaker.wave.2").foregroundStyle(.secondary)
+                Slider(value: $lecteur.volume, in: 0...1).frame(width: 110)
+                    .help("Volume")
+                Picker("Sortie", selection: Binding(
+                    get: { lecteur.sortieChoisie },
+                    set: { lecteur.choisirSortie($0) }
+                )) {
+                    Text("Sortie de macOS").tag("")
+                    ForEach(lecteur.sorties) { Text($0.nom).tag($0.uid) }
+                }
+                .frame(width: 200)
+                .help("Carte son utilisée par l'appli")
+                Button { lecteur.actualiserSorties() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless)
+                    .help("Actualiser la liste des cartes son")
+                Divider().frame(height: 20)
                 Toggle("Lumières", isOn: $lecteur.lumieresActives).toggleStyle(.switch)
                 Text(lecteur.etatLumieres).font(.caption).foregroundStyle(.secondary)
                 Button("Reconnecter") { lecteur.connecterLumieres() }

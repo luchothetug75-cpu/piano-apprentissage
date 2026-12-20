@@ -35,15 +35,14 @@ enum Clavier {
 
 struct VuePrincipale: View {
     @EnvironmentObject var lecteur: Lecteur
-    @State private var choixFichier = false
 
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
-                BarreDeCommandes(choixFichier: $choixFichier)
+                BarreDeCommandes()
                 Divider()
                 if lecteur.morceau == nil {
-                    Accueil(choixFichier: $choixFichier)
+                    Accueil()
                 } else {
                     NotesQuiDescendent()
                 }
@@ -55,7 +54,7 @@ struct VuePrincipale: View {
                 .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
         }
         .frame(minWidth: 960, minHeight: 600)
-        .fileImporter(isPresented: $choixFichier, allowedContentTypes: [.midi]) { resultat in
+        .fileImporter(isPresented: $lecteur.choixFichier, allowedContentTypes: [.midi]) { resultat in
             if case .success(let url) = resultat { lecteur.ouvrir(url) }
         }
         .alert("Oups", isPresented: Binding(
@@ -70,14 +69,14 @@ struct VuePrincipale: View {
 }
 
 struct Accueil: View {
-    @Binding var choixFichier: Bool
+    @EnvironmentObject var lecteur: Lecteur
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "pianokeys").font(.system(size: 48)).foregroundStyle(.secondary)
             Text("Ouvre un fichier MIDI pour commencer").font(.title3)
             Text("Un exemple est fourni dans le dossier Exemples du projet.")
                 .foregroundStyle(.secondary)
-            Button("Ouvrir un fichier MIDI…") { choixFichier = true }
+            Button("Ouvrir un fichier MIDI…") { lecteur.choixFichier = true }
                 .keyboardShortcut("o")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -87,12 +86,11 @@ struct Accueil: View {
 
 struct BarreDeCommandes: View {
     @EnvironmentObject var lecteur: Lecteur
-    @Binding var choixFichier: Bool
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
-                Button { choixFichier = true } label: { Label("Ouvrir", systemImage: "folder") }
+                Button { lecteur.choixFichier = true } label: { Label("Ouvrir", systemImage: "folder") }
                     .keyboardShortcut("o")
                 Text(lecteur.morceau?.titre ?? "Aucun morceau").font(.headline).lineLimit(1)
                 Spacer()

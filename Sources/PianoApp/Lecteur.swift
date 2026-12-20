@@ -22,6 +22,8 @@ final class Lecteur: ObservableObject {
     @Published private(set) var etatLumieres = "Lumières non connectées"
     @Published private(set) var touchesEnfonceesParMoi: Set<Int> = []
     @Published var erreur: String?
+    /// Affiche la fenêtre de choix d'un fichier MIDI.
+    @Published var choixFichier = false
     /// Le Mac joue aussi un son de piano quand tu appuies sur une touche.
     @Published var entendreMesNotes = true
 

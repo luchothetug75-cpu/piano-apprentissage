@@ -44,28 +44,49 @@ func pause(_ secondes: Double) {
 }
 
 // 1. Trouver le clavier
-print("Recherche du Komplete Kontrol S49 MK2…")
-let gestionnaire = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-let critere: [String: Any] = [kIOHIDVendorIDKey: vendorID, kIOHIDProductIDKey: productID]
-IOHIDManagerSetDeviceMatching(gestionnaire, critere as CFDictionary)
-let ouvertureGestionnaire = IOHIDManagerOpen(gestionnaire, IOOptionBits(kIOHIDOptionsTypeNone))
-if ouvertureGestionnaire != kIOReturnSuccess {
-    print("⚠️ Accès USB refusé (code \(hex(ouvertureGestionnaire))).")
-    print("   Va dans Réglages Système > Confidentialité et sécurité > Surveillance de l'entrée,")
-    print("   autorise Terminal (ou Xcode), puis relance.")
+func entier(_ appareil: IOHIDDevice, _ cle: String) -> Int {
+    IOHIDDeviceGetProperty(appareil, cle as CFString) as? Int ?? 0
+}
+func texte(_ appareil: IOHIDDevice, _ cle: String) -> String {
+    IOHIDDeviceGetProperty(appareil, cle as CFString) as? String ?? "?"
 }
 
-guard let appareils = IOHIDManagerCopyDevices(gestionnaire) as? Set<IOHIDDevice>, !appareils.isEmpty else {
-    print("❌ Clavier introuvable. Vérifie qu'il est branché en USB et allumé.")
+print("Recherche du Komplete Kontrol S49 MK2…")
+let gestionnaire = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+IOHIDManagerSetDeviceMatching(gestionnaire, nil) // tous les appareils USB HID, pour le diagnostic
+let ouvertureGestionnaire = IOHIDManagerOpen(gestionnaire, IOOptionBits(kIOHIDOptionsTypeNone))
+if ouvertureGestionnaire != kIOReturnSuccess {
+    print("⚠️ Accès USB partiel (code \(hex(ouvertureGestionnaire))).")
+    print("   Si le test échoue : Réglages Système > Confidentialité et sécurité > Surveillance de l'entrée,")
+    print("   autorise Terminal, quitte Terminal, rouvre-le et relance.")
+}
+
+let tousLesAppareils = (IOHIDManagerCopyDevices(gestionnaire) as? Set<IOHIDDevice>) ?? []
+let appareilsNI = tousLesAppareils.filter { entier($0, kIOHIDVendorIDKey) == vendorID }
+
+if appareilsNI.isEmpty {
+    print("❌ Aucun appareil Native Instruments vu par macOS.")
+    print("   Voici les appareils USB HID visibles (copie cette liste à Claude) :")
+    var deja = Set<String>()
+    for a in tousLesAppareils {
+        let ligne = String(format: "   - %@ (vendor 0x%04X, produit 0x%04X)",
+                           texte(a, kIOHIDProductKey), entier(a, kIOHIDVendorIDKey), entier(a, kIOHIDProductIDKey))
+        if deja.insert(ligne).inserted { print(ligne) }
+    }
+    print("   Vérifie que le clavier est branché en USB directement au Mac et allumé.")
     exit(1)
 }
+
+// Le S49 MK2 en premier, puis les autres appareils NI au cas où l'identifiant diffère.
+let appareils = appareilsNI.filter { entier($0, kIOHIDProductIDKey) == productID }
+    + appareilsNI.filter { entier($0, kIOHIDProductIDKey) != productID }
 
 // Le clavier peut exposer plusieurs interfaces : on prend celle qui accepte le mode light guide.
 var clavier: IOHIDDevice?
 for appareil in appareils {
-    let nom = IOHIDDeviceGetProperty(appareil, kIOHIDProductKey as CFString) as? String ?? "?"
-    let tailleSortie = IOHIDDeviceGetProperty(appareil, kIOHIDMaxOutputReportSizeKey as CFString) as? Int ?? 0
-    print("Interface trouvée : \(nom) (rapport de sortie max : \(tailleSortie) octets)")
+    print(String(format: "Interface trouvée : %@ (produit 0x%04X, usage page 0x%04X, rapport de sortie max : %d octets)",
+                 texte(appareil, kIOHIDProductKey), entier(appareil, kIOHIDProductIDKey),
+                 entier(appareil, kIOHIDPrimaryUsagePageKey), entier(appareil, kIOHIDMaxOutputReportSizeKey)))
     let ouverture = IOHIDDeviceOpen(appareil, IOOptionBits(kIOHIDOptionsTypeNone))
     if ouverture != kIOReturnSuccess {
         print("  ⚠️ Impossible d'ouvrir cette interface (code \(hex(ouverture)))")

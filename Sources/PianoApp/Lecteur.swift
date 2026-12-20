@@ -22,6 +22,12 @@ final class Lecteur: ObservableObject {
     @Published private(set) var etatLumieres = "Lumières non connectées"
     @Published private(set) var touchesEnfonceesParMoi: Set<Int> = []
     @Published private(set) var pedaleEnfoncee = false
+    /// Décalage d'octave : le clavier de 49 touches « glisse » de N octaves vers l'aigu (N > 0) ou le grave.
+    /// Les notes que tu joues sont transposées d'autant, pour que le son corresponde au morceau.
+    @Published var decalageOctave = 0 {
+        didSet { mettreAJourLumieres() }
+    }
+    private var notesQueJeFaisSonner: [Int: Int] = [:] // touche physique → note jouée par le synthé
     @Published var erreur: String?
     /// Volume général (0 à 1), mémorisé entre deux lancements.
     @Published var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
@@ -121,6 +127,7 @@ final class Lecteur: ObservableObject {
             sequenceur.prepareToPlay()
             couperNotesDuMorceau()
             self.morceau = nouveau
+            decalageOctave = Self.meilleurDecalage(pour: nouveau)
             position = 0
             boucleDebut = nil
             boucleFin = nil
@@ -266,6 +273,12 @@ final class Lecteur: ObservableObject {
     }
 
     /// Notes du morceau à afficher : en cours (allumées fort) ou à venir (allumées faiblement).
+    /// Touche physique du S49 (note MIDI 36 à 84 quand le clavier n'est pas décalé) pour une note du morceau.
+    func touchePhysique(_ note: Int) -> Int {
+        note - 12 * decalageOctave
+    }
+
+    /// Notes du morceau à afficher, par touche physique : en cours (allumées fort) ou à venir (faiblement).
     func touchesDuMorceau() -> [Int: (Main, Bool)] {
         guard let morceau else { return [:] }
         var resultat: [Int: (Main, Bool)] = [:]
@@ -273,12 +286,47 @@ final class Lecteur: ObservableObject {
         for note in morceau.notes {
             if note.debut > limite { break }
             guard note.fin > position, let main = morceau.main(pour: note) else { continue }
+            let touche = touchePhysique(note.note)
             let enCours = note.debut <= position
-            if enCours || resultat[note.note] == nil {
-                resultat[note.note] = (main, enCours)
+            if enCours || resultat[touche] == nil {
+                resultat[touche] = (main, enCours)
             }
         }
         return resultat
+    }
+
+    /// Y a-t-il, dans les prochaines secondes, des notes à jouer plus graves / plus aiguës que le clavier ?
+    func notesHorsClavier(dansLes secondes: Double) -> (graves: Bool, aigues: Bool) {
+        guard let morceau else { return (false, false) }
+        var graves = false
+        var aigues = false
+        for note in morceau.notes {
+            if note.debut > position + secondes { break }
+            guard note.fin > position, morceau.main(pour: note) != nil else { continue }
+            let touche = touchePhysique(note.note)
+            if touche < LightGuide.noteLaPlusGrave { graves = true }
+            if touche >= LightGuide.noteLaPlusGrave + LightGuide.nombreDeTouches { aigues = true }
+        }
+        return (graves, aigues)
+    }
+
+    /// Choisit le décalage d'octave (de -3 à +3) qui fait tenir le plus de notes à jouer sur le clavier.
+    static func meilleurDecalage(pour morceau: Morceau) -> Int {
+        let notes = morceau.notes.filter { morceau.main(pour: $0) != nil }.map(\.note)
+        guard !notes.isEmpty else { return 0 }
+        let bas = LightGuide.noteLaPlusGrave
+        let haut = bas + LightGuide.nombreDeTouches - 1
+        let candidats = [0, 1, -1, 2, -2, 3, -3] // à égalité, on garde le plus petit décalage
+        return candidats.min { a, b in
+            let horsA = notes.filter { !(bas...haut).contains($0 - 12 * a) }.count
+            let horsB = notes.filter { !(bas...haut).contains($0 - 12 * b) }.count
+            return horsA < horsB
+        } ?? 0
+    }
+
+    func cadrerAutomatiquement() {
+        guard let morceau else { return }
+        decalageOctave = Self.meilleurDecalage(pour: morceau)
     }
 
     private func mettreAJourLumieres() {
@@ -324,10 +372,14 @@ final class Lecteur: ObservableObject {
         if velocite > 0 {
             touchesEnfonceesParMoi.insert(note)
             guard entendreMesNotes else { return }
-            synthe.startNote(UInt8(note), withVelocity: UInt8(velocite), onChannel: canalMesNotes)
+            let sonnante = max(0, min(127, note + 12 * decalageOctave))
+            notesQueJeFaisSonner[note] = sonnante
+            synthe.startNote(UInt8(sonnante), withVelocity: UInt8(velocite), onChannel: canalMesNotes)
         } else {
             touchesEnfonceesParMoi.remove(note)
-            synthe.stopNote(UInt8(note), onChannel: canalMesNotes)
+            if let sonnante = notesQueJeFaisSonner.removeValue(forKey: note) {
+                synthe.stopNote(UInt8(sonnante), onChannel: canalMesNotes)
+            }
         }
     }
 

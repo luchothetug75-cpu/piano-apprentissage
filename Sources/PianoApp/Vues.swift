@@ -53,7 +53,7 @@ struct VuePrincipale: View {
             ListeDesPistes()
                 .frame(minWidth: 240, idealWidth: 280, maxWidth: 360)
         }
-        .frame(minWidth: 960, minHeight: 600)
+        .frame(minWidth: 1180, minHeight: 640)
         .fileImporter(isPresented: $lecteur.choixFichier, allowedContentTypes: [.midi]) { resultat in
             if case .success(let url) = resultat { lecteur.ouvrir(url) }
         }
@@ -135,6 +135,17 @@ struct BarreDeCommandes: View {
                 Button("100 %") { lecteur.tempo = 1.0 }.controlSize(.small)
 
                 Divider().frame(height: 20)
+                Text("Octave")
+                Button { lecteur.decalageOctave -= 1 } label: { Image(systemName: "minus") }
+                    .disabled(lecteur.decalageOctave <= -3)
+                Text((lecteur.decalageOctave > 0 ? "+" : "") + "\(lecteur.decalageOctave)")
+                    .monospacedDigit().frame(width: 22)
+                Button { lecteur.decalageOctave += 1 } label: { Image(systemName: "plus") }
+                    .disabled(lecteur.decalageOctave >= 3)
+                Button("Auto") { lecteur.cadrerAutomatiquement() }
+                    .help("Choisit l'octave où le plus de notes à jouer tiennent sur ton clavier")
+
+                Divider().frame(height: 20)
                 Button("Début boucle") { lecteur.marquerDebutBoucle() }
                 Button("Fin boucle") { lecteur.marquerFinBoucle() }
                 Toggle("Boucle", isOn: $lecteur.boucleActive)
@@ -204,16 +215,28 @@ struct NotesQuiDescendent: View {
 
             for note in morceau.notes {
                 if note.debut > maintenant + fenetre { break }
+                let touche = lecteur.touchePhysique(note.note)
                 guard note.fin > maintenant,
                       let main = morceau.main(pour: note),
-                      (Clavier.premiereNote...Clavier.derniereNote).contains(note.note) else { continue }
-                let cadre = Clavier.cadre(note.note, largeur: taille.width)
+                      (Clavier.premiereNote...Clavier.derniereNote).contains(touche) else { continue }
+                let cadre = Clavier.cadre(touche, largeur: taille.width)
                 let bas = taille.height - (note.debut - maintenant) * pixelsParSeconde
                 let haut = taille.height - (note.fin - maintenant) * pixelsParSeconde
                 let rect = CGRect(x: cadre.x + 1, y: haut, width: cadre.largeur - 2, height: max(4, bas - haut))
                 let couleur = Couleurs.main(main)
                 contexte.fill(Path(roundedRect: rect, cornerRadius: 4),
-                              with: .color(Clavier.estNoire(note.note) ? couleur.opacity(0.75) : couleur))
+                              with: .color(Clavier.estNoire(touche) ? couleur.opacity(0.75) : couleur))
+            }
+
+            // Notes hors du clavier : un bandeau lumineux sur le bord concerné.
+            let horsClavier = lecteur.notesHorsClavier(dansLes: fenetre)
+            for (actif, aGauche) in [(horsClavier.graves, true), (horsClavier.aigues, false)] where actif {
+                let rect = CGRect(x: aGauche ? 0 : taille.width - 34, y: 0, width: 34, height: taille.height)
+                contexte.fill(Path(rect), with: .linearGradient(
+                    Gradient(colors: [Color.red.opacity(aGauche ? 0.55 : 0), Color.red.opacity(aGauche ? 0 : 0.55)]),
+                    startPoint: CGPoint(x: rect.minX, y: 0), endPoint: CGPoint(x: rect.maxX, y: 0)))
+                contexte.draw(Text(aGauche ? "◀ Octave −" : "Octave + ▶").font(.caption).bold().foregroundColor(.white),
+                              at: CGPoint(x: aGauche ? 60 : taille.width - 60, y: 20))
             }
         }
     }
@@ -243,7 +266,7 @@ struct ClavierAEcran: View {
                                   width: cadre.largeur - 1, height: taille.height - (enfoncee ? 3 : 0))
                 contexte.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(couleur(note, base: .white)))
                 if note % 12 == 0 {
-                    let octave = note / 12 - 1
+                    let octave = (note + 12 * lecteur.decalageOctave) / 12 - 1
                     contexte.draw(Text("Do\(octave)").font(.system(size: 9)).foregroundColor(.gray),
                                   at: CGPoint(x: rect.midX, y: taille.height - 10))
                 }

@@ -72,25 +72,36 @@ final class Lecteur: ObservableObject {
     // MARK: - Fichier
 
     func ouvrir(_ url: URL) {
-        arreter()
+        pause()
+        let acces = url.startAccessingSecurityScopedResource()
+        defer { if acces { url.stopAccessingSecurityScopedResource() } }
         do {
             let nouveau = try Morceau.charger(depuis: url)
-            let sequenceur = AVAudioSequencer(audioEngine: moteur)
+            // Un seul séquenceur pour toute la vie de l'appli : on recharge le nouveau fichier dedans.
+            // (En créer un nouveau à chaque fichier sur le même moteur audio provoque des erreurs.)
+            let sequenceur = self.sequenceur ?? AVAudioSequencer(audioEngine: moteur)
+            self.sequenceur = sequenceur
+            sequenceur.stop()
+            sequenceur.currentPositionInSeconds = 0
+            if !moteur.isRunning { try moteur.start() }
             try sequenceur.load(from: url, options: .smf_ChannelsToTracks)
             for piste in sequenceur.tracks {
                 piste.destinationAudioUnit = synthe
+                piste.isMuted = false
             }
             sequenceur.rate = Float(tempo)
             sequenceur.prepareToPlay()
-            self.sequenceur = sequenceur
+            couperNotesDuMorceau()
             self.morceau = nouveau
             position = 0
             boucleDebut = nil
             boucleFin = nil
             boucleActive = false
             erreur = nil
+            mettreAJourLumieres()
         } catch {
-            self.erreur = "Impossible d'ouvrir « \(url.lastPathComponent) » : \(error.localizedDescription)"
+            let code = (error as NSError).code
+            self.erreur = "Impossible d'ouvrir « \(url.lastPathComponent) » : \(error.localizedDescription) (code \(code))"
         }
     }
 
